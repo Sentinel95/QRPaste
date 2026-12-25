@@ -1,7 +1,6 @@
 use super::*;
 use input::Picture;
-pub const WIDTH: i32 = 632;
-pub const HEIGHT: i32 = 424;
+use layout::{Area, Layout};
 pub const PASTE: i32 = 101;
 pub const OPEN: i32 = 102;
 pub const CLEAR: i32 = 103;
@@ -9,14 +8,19 @@ pub const RESULT: i32 = 104;
 pub const BACK: i32 = 105;
 pub const NEXT: i32 = 106;
 pub const COPY: i32 = 107;
-const BUTTONS: [(i32, &str, [i32; 4]); 6] = [
-    (PASTE, "Paste image (Ctrl+V)", [24, 82, 214, 42]),
-    (OPEN, "Open image (Ctrl+O)", [250, 82, 148, 42]),
-    (CLEAR, "Clear", [516, 82, 92, 42]),
-    (BACK, "Previous QR code", [270, 315, 32, 34]),
-    (NEXT, "Next QR code", [378, 315, 32, 34]),
-    (COPY, "Copy text", [461, 313, 125, 38]),
+
+const ITEMS: [(i32, &str); 7] = [
+    (PASTE, "Paste image (Ctrl+V)"),
+    (OPEN, "Open image (Ctrl+O)"),
+    (CLEAR, "Clear"),
+    (BACK, "Previous QR code"),
+    (NEXT, "Next QR code"),
+    (COPY, "Copy text"),
+    (RESULT, ""),
 ];
+
+#[cfg(test)]
+thread_local! {pub static TEST_DPI:std::cell::Cell<Option<i32>>=const{std::cell::Cell::new(None)};}
 pub fn color(rgb: u32) -> u32 {
     (rgb & 0xff00) | ((rgb & 255) << 16) | (rgb >> 16)
 }
@@ -24,6 +28,10 @@ pub fn px(x: i32, dpi: i32) -> i32 {
     (x * dpi + 48) / 96
 }
 pub unsafe fn dpi(hwnd: HWND) -> i32 {
+    #[cfg(test)]
+    if let Some(d) = TEST_DPI.get() {
+        return d;
+    }
     (GetDpiForWindow(hwnd) as i32).max(96)
 }
 
@@ -108,8 +116,12 @@ impl Canvas {
         SelectObject(self.dc, old);
         DeleteObject(f);
     }
-    unsafe fn preview(&self, image: &Picture) {
-        let f = self.p(178) as f64 / image.w.max(image.h) as f64;
+
+    unsafe fn preview(&self, image: &Picture, rect: Area) {
+        let [x, y, bw, bh] = rect;
+        let pad = (bw.min(bh) / 28).clamp(4, 18);
+        let f = (self.p(bw - 2 * pad) as f64 / image.w as f64)
+            .min(self.p(bh - 2 * pad) as f64 / image.h as f64);
         let w = (image.w as f64 * f).round().max(1.) as i32;
         let h = (image.h as f64 * f).round().max(1.) as i32;
         let mut info = BITMAPINFO::default();
@@ -122,8 +134,8 @@ impl Canvas {
         SetBrushOrgEx(self.dc, 0, 0, null_mut());
         StretchDIBits(
             self.dc,
-            self.p(137) - w / 2,
-            self.p(257) - h / 2,
+            self.p(x) + (self.p(bw) - w) / 2,
+            self.p(y) + (self.p(bh) - h) / 2,
             w,
             h,
             0,
@@ -136,127 +148,179 @@ impl Canvas {
             SRCCOPY,
         );
     }
-    unsafe fn empty(&self, busy: bool) {
+
+    unsafe fn empty(&self, busy: bool, rect: Area) {
         let pal = theme::current();
-        self.box_at([41, 161, 192, 192], pal.well, pal.rule, 12);
-        // Four finder corners frame a small QR mark.
+        self.box_at(rect, pal.well, pal.rule, 12);
+        let [x, y, w, h] = rect;
+        let row = h < 158;
+        let large = w.min(h) >= 270;
+        let size = if row {
+            (h - 16).clamp(28, 64)
+        } else {
+            (w.min(h) * 30 / 100).clamp(56, 116)
+        };
+        let cx = x + w / 2;
+        let cy = y + h / 2;
+        let ix = if row {
+            cx - (size + 174) / 2
+        } else {
+            cx - size / 2
+        };
+        let iy = if row {
+            cy - size / 2
+        } else {
+            cy - size / 2 - if busy { 21 } else { 33 }
+        };
+        let map = |[a, b, r, s]: Area| {
+            let scale = |n: i32| (n * size + 32) / 64;
+            [
+                ix + scale(a),
+                iy + scale(b),
+                (scale(a + r) - scale(a)).max(1),
+                (scale(b + s) - scale(b)).max(1),
+            ]
+        };
         for dx in 0..=1 {
             for dy in 0..=1 {
-                self.box_at(
-                    [105 + dx * 49, 199 + dy * 61, 15, 3],
-                    pal.accent,
-                    pal.accent,
-                    1,
-                );
-                self.box_at(
-                    [105 + dx * 61, 199 + dy * 49, 3, 15],
-                    pal.accent,
-                    pal.accent,
-                    1,
-                );
+                self.box_at(map([dx * 49, dy * 61, 15, 3]), pal.accent, pal.accent, 1);
+                self.box_at(map([dx * 61, dy * 49, 3, 15]), pal.accent, pal.accent, 1);
             }
         }
-        for (x, y) in [(117, 211), (140, 211), (117, 234)] {
-            self.box_at([x, y, 17, 17], pal.accent, pal.accent, 3);
-            self.box_at([x + 4, y + 4, 9, 9], pal.well, pal.well, 1);
-            self.fill([x + 7, y + 7, 3, 3], pal.accent);
+        for (a, b) in [(12, 12), (35, 12), (12, 35)] {
+            self.box_at(map([a, b, 17, 17]), pal.accent, pal.accent, 2);
+            self.fill(map([a + 4, b + 4, 9, 9]), pal.well);
+            self.fill(map([a + 7, b + 7, 3, 3]), pal.accent);
         }
         for r in [
-            [140, 234, 6, 11],
-            [151, 234, 6, 6],
-            [146, 245, 11, 6],
-            [140, 248, 3, 3],
+            [35, 35, 6, 11],
+            [46, 35, 6, 6],
+            [41, 46, 11, 6],
+            [35, 49, 3, 3],
         ] {
-            self.fill(r, pal.accent);
+            self.fill(map(r), pal.accent);
         }
-        if busy {
-            self.label(
-                "Scanning...",
-                [45, 278, 184, 26],
-                15,
-                600,
-                pal.accent,
-                DT_CENTER,
-            );
+        let (tx, ty, tw, align) = if row {
+            (
+                ix + size + 18,
+                cy - if busy { 12 } else { 22 },
+                158,
+                DT_LEFT,
+            )
         } else {
-            self.label(
-                "Drop an image here",
-                [45, 276, 184, 24],
-                14,
-                600,
-                pal.ink,
+            (
+                x + 2,
+                iy + size + if large { 21 } else { 12 },
+                w - 4,
                 DT_CENTER,
-            );
+            )
+        };
+        let title = if busy {
+            "Scanning..."
+        } else if tw < 162 {
+            "Drop image here"
+        } else {
+            "Drop an image here"
+        };
+        self.label(
+            title,
+            [tx, ty, tw, 24],
+            if large { 18 } else { 14 },
+            600,
+            pal.ink,
+            align,
+        );
+        if !busy {
             self.label(
                 "or press Ctrl + V",
-                [45, 299, 184, 22],
-                13,
+                [tx, ty + if large { 28 } else { 23 }, tw, 21],
+                if large { 15 } else { 13 },
                 400,
                 pal.muted,
-                DT_CENTER,
+                align,
             );
         }
     }
-    unsafe fn render(&self, state: &State) {
+    unsafe fn render(&self, state: &State, l: &Layout) {
         let pal = theme::current();
-        self.fill([0, 0, WIDTH, HEIGHT], pal.bg);
+        self.fill([0, 0, l.w + 2, l.h + 2], pal.bg);
+        let [m, top, cw, ch] = l.card;
+        let hy = l.header_y;
+        let icon = if hy < 30 { 30 } else { 36 };
         let ico = LoadImageW(
             GetModuleHandleW(null()),
             1usize as _,
             IMAGE_ICON,
-            self.p(36),
-            self.p(36),
+            self.p(icon),
+            self.p(icon),
             LR_SHARED,
         );
         DrawIconEx(
             self.dc,
-            self.p(24),
-            self.p(23),
+            self.p(m),
+            self.p(hy - icon / 2),
             ico,
-            self.p(36),
-            self.p(36),
+            self.p(icon),
+            self.p(icon),
             0,
             null_mut(),
             DI_NORMAL,
         );
-        self.label("QR Paste", [72, 17, 240, 46], 25, 700, pal.ink, DT_LEFT);
+        self.label(
+            "QR Paste",
+            [m + icon + 12, hy - 22, 168, 44],
+            if hy < 30 { 21 } else { 25 },
+            700,
+            pal.ink,
+            DT_LEFT,
+        );
+        let badge = l.w - m - 97;
         self.box_at(
-            [511, 27, 97, 28],
+            [badge, hy - 14, 97, 28],
             pal.good_bg,
             if pal.high { pal.ink } else { pal.good_bg },
             14,
         );
-        self.box_at([527, 37, 8, 8], pal.good, pal.good, 4);
-        self.label("Offline", [544, 26, 60, 29], 13, 600, pal.good, DT_LEFT);
-        self.box_at([24, 146, 584, 226], pal.shadow, pal.shadow, 16);
-        self.box_at([24, 144, 584, 226], pal.card, pal.edge, 16);
-        self.fill([250, 165, 1, 184], pal.rule);
+        self.box_at([badge + 16, hy - 4, 8, 8], pal.good, pal.good, 4);
+        self.label(
+            "Offline",
+            [badge + 33, hy - 15, 60, 29],
+            13,
+            600,
+            pal.good,
+            DT_LEFT,
+        );
+        self.box_at([m, top + 2, cw, ch], pal.shadow, pal.shadow, 16);
+        self.box_at(l.card, pal.card, pal.edge, 16);
+        self.fill(l.rule, pal.rule);
         let page = state.current();
         if let Some(p) = page {
             self.box_at(
-                [41, 161, 192, 192],
+                l.preview,
                 if pal.high { pal.card } else { 0xffffff },
                 pal.edge,
                 12,
             );
-            self.preview(&p.thumb);
+            self.preview(&p.thumb, l.preview);
         } else {
-            self.empty(state.busy);
+            self.empty(state.busy, l.preview);
         }
+        let [x, y, w, _] = l.panel;
+        let [ex, ey, ew, eh] = l.edit;
         self.label(
             "Decoded text",
-            [270, 163, 182, 28],
-            17,
+            [x, y, w - 136, 28],
+            if l.font > 16 { 19 } else { 17 },
             600,
             pal.ink,
             DT_LEFT,
         );
         if let Some(p) = page.and_then(|p| p.payload.as_ref()) {
-            let width = (p.kind.len() as i32 * 7 + 24).max(55);
-            self.box_at([586 - width, 165, width, 25], pal.tint, pal.tint, 8);
+            let width = (p.kind.len() as i32 * 7 + 24).clamp(55, 128);
+            self.box_at([x + w - width, y + 2, width, 25], pal.tint, pal.tint, 8);
             self.label(
                 p.kind,
-                [586 - width, 164, width, 26],
+                [x + w - width, y + 1, width, 26],
                 12,
                 600,
                 pal.accent,
@@ -265,28 +329,22 @@ impl Canvas {
         } else if page.is_some() {
             self.label(
                 "No readable QR code found.",
-                [270, 204, 317, 25],
+                [ex, ey, ew, 22],
                 15,
                 600,
                 pal.ink,
                 DT_LEFT,
             );
-            self.label(
-                "Try a sharper crop with all four edges",
-                [270, 233, 317, 23],
-                14,
-                400,
-                pal.muted,
-                DT_LEFT,
-            );
-            self.label(
-                "of the QR code visible.",
-                [270, 255, 317, 23],
-                14,
-                400,
-                pal.muted,
-                DT_LEFT,
-            );
+            if eh >= 44 {
+                self.label(
+                    "Try a sharper crop with all four edges.",
+                    [ex, ey + 23, ew, 21],
+                    14,
+                    400,
+                    pal.muted,
+                    DT_LEFT,
+                );
+            }
         } else {
             self.label(
                 if state.busy {
@@ -294,18 +352,18 @@ impl Canvas {
                 } else {
                     "Your result will appear here."
                 },
-                [270, 205, 317, 25],
-                15,
+                [ex, ey, ew, 26],
+                l.font - 1,
                 400,
                 pal.muted,
                 DT_LEFT,
             );
         }
-        self.fill([270, 301, 316, 1], pal.rule);
+        self.fill([x, (ey + eh + l.copy[1]) / 2, w, 1], pal.rule);
         if state.pages.len() > 1 {
             self.label(
                 &format!("{} of {}", state.index + 1, state.pages.len()),
-                [302, 315, 76, 34],
+                [x + 32, l.back[1], 76, 34],
                 13,
                 600,
                 pal.muted,
@@ -318,7 +376,7 @@ impl Canvas {
             } else {
                 format!("{count} characters")
             };
-            self.label(&s, [270, 315, 180, 34], 13, 400, pal.muted, DT_LEFT);
+            self.label(&s, [x, l.back[1], w - 132, 34], 13, 400, pal.muted, DT_LEFT);
         }
         let (glyph, status, c) = if let Some(e) = state.error {
             ("\u{e7ba}", e, pal.error)
@@ -329,7 +387,11 @@ impl Canvas {
         } else if state.pages.len() > 1 {
             (
                 "\u{e73e}",
-                "Multiple codes found. Use the arrows to view each result.",
+                if cw < 390 {
+                    "Use the arrows to switch codes."
+                } else {
+                    "Multiple codes found. Use the arrows to view each result."
+                },
                 pal.good,
             )
         } else if state.text().is_some() {
@@ -337,24 +399,24 @@ impl Canvas {
         } else {
             (
                 "\u{e8c6}",
-                "Press Win + Shift + S to snip a QR code, then paste it here.",
+                if cw < 400 {
+                    "Snip with Win + Shift + S, then paste."
+                } else {
+                    "Press Win + Shift + S to snip a QR code, then paste it here."
+                },
                 pal.muted,
             )
         };
-        self.label(glyph, [24, 382, 20, 28], 15, 400, c, DT_CENTER);
-        self.label(status, [53, 382, 555, 28], 13, 400, c, DT_LEFT);
+        let fy = (l.h + top + ch) / 2 - 14;
+        self.label(glyph, [m, fy, 20, 28], 15, 400, c, DT_CENTER);
+        self.label(status, [m + 29, fy, cw - 29, 28], 13, 400, c, DT_LEFT);
     }
 }
-
 pub unsafe fn button(item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
-    let Some(&(_, _, [_, _, w, h])) = BUTTONS.iter().find(|b| b.0 == id) else {
-        return;
-    };
-    let c = Canvas {
-        dc: item.hDC,
-        d: dpi(item.hwndItem),
-    };
+    let (l, d) = layout::geometry(GetParent(item.hwndItem));
+    let [_, _, w, h] = l.bounds(id);
+    let c = Canvas { dc: item.hDC, d };
     let disabled = item.itemState & ODS_DISABLED != 0;
     let down = item.itemState & ODS_SELECTED != 0;
     let mut pt = POINT::default();
@@ -451,11 +513,19 @@ pub unsafe fn button(item: &DRAWITEMSTRUCT) {
         BACK => ("\u{e76b}", ""),
         _ => ("\u{e76c}", ""),
     };
-    if id == PASTE {
+    if id == CLEAR && w < 80 {
+        c.label(glyph, [0, 0, w, h], 16, 400, fg, DT_CENTER);
+    } else if id == PASTE && w < 200 {
+        c.label(glyph, [9, 0, 22, h], 16, 400, fg, DT_CENTER);
+        c.label(label, [36, -1, w - 40, h], 14, 600, fg, DT_LEFT);
+    } else if id == OPEN && w < 140 {
+        c.label(glyph, [15, 0, 21, h], 16, 400, fg, DT_CENTER);
+        c.label("Open", [43, -1, w - 44, h], 14, 600, fg, DT_LEFT);
+    } else if id == PASTE {
         c.label(glyph, [12, 0, 23, h], 17, 400, fg, DT_CENTER);
         c.label(label, [42, -1, 90, h], 14, 600, fg, DT_LEFT);
         c.box_at(
-            [143, 9, 60, 24],
+            [143, (h - 24) / 2, 60, 24],
             if disabled || pal.high {
                 bg
             } else {
@@ -470,7 +540,14 @@ pub unsafe fn button(item: &DRAWITEMSTRUCT) {
             },
             6,
         );
-        c.label("Ctrl + V", [142, 8, 62, 25], 12, 600, fg, DT_CENTER);
+        c.label(
+            "Ctrl + V",
+            [142, (h - 26) / 2, 62, 25],
+            12,
+            600,
+            fg,
+            DT_CENTER,
+        );
     } else if id == BACK || id == NEXT {
         c.label(glyph, [0, 0, w, h], 13, 600, fg, DT_CENTER);
     } else {
@@ -481,60 +558,131 @@ pub unsafe fn button(item: &DRAWITEMSTRUCT) {
 }
 
 pub unsafe fn paint(hwnd: HWND, dc: HDC) {
-    let d = dpi(hwnd);
-    let w = px(WIDTH, d);
-    let h = px(HEIGHT, d);
+    let (w, h) = layout::client(hwnd);
+    if w <= 0 || h <= 0 || IsIconic(hwnd) != 0 {
+        return;
+    }
+    let (l, d) = layout::geometry(hwnd);
     let mem = CreateCompatibleDC(dc);
     let bmp = CreateCompatibleBitmap(dc, w, h);
-    let old = SelectObject(mem, bmp);
-    STATE.with_borrow(|s| Canvas { dc: mem, d }.render(s));
-    BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, old);
-    DeleteObject(bmp);
-    DeleteDC(mem);
+    if !mem.is_null() && !bmp.is_null() {
+        let old = SelectObject(mem, bmp);
+        STATE.with_borrow(|s| Canvas { dc: mem, d }.render(s, &l));
+        BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+    } else {
+        STATE.with_borrow(|s| Canvas { dc, d }.render(s, &l));
+    }
+    if !bmp.is_null() {
+        DeleteObject(bmp);
+    }
+    if !mem.is_null() {
+        DeleteDC(mem);
+    }
 }
-pub unsafe fn controls(hwnd: HWND, create: bool) {
-    let d = dpi(hwnd);
-    let place = |id: i32, name: &str, [x, y, w, h]: [i32; 4]| {
+
+pub unsafe fn controls(hwnd: HWND) {
+    for (id, label) in ITEMS {
         let edit = id == RESULT;
-        let mut child = GetDlgItem(hwnd, id);
-        if create {
-            let style = WS_CHILD
-                | WS_TABSTOP
-                | if edit {
-                    WS_VSCROLL | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL) as u32
-                } else {
-                    BS_OWNERDRAW as u32
-                };
-            child = CreateWindowExW(
-                0,
-                if edit { w!("EDIT") } else { w!("BUTTON") },
-                wide(name).as_ptr(),
-                style,
-                0,
-                0,
-                1,
-                1,
-                hwnd,
-                id as HMENU,
-                GetModuleHandleW(null()),
-                null(),
-            );
+        let style = WS_CHILD
+            | WS_TABSTOP
+            | if edit {
+                WS_VSCROLL | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL) as u32
+            } else {
+                BS_OWNERDRAW as u32
+            };
+        CreateWindowExW(
+            0,
+            if edit { w!("EDIT") } else { w!("BUTTON") },
+            wide(label).as_ptr(),
+            style,
+            0,
+            0,
+            1,
+            1,
+            hwnd,
+            id as HMENU,
+            GetModuleHandleW(null()),
+            null(),
+        );
+    }
+    arrange(hwnd);
+}
+
+unsafe fn scroll_bar(edit: HWND) {
+    let dc = GetDC(edit);
+    let font = SendMessageW(edit, WM_GETFONT, 0, 0) as HFONT;
+    let old = SelectObject(dc, font);
+    let mut m = TEXTMETRICW::default();
+    GetTextMetricsW(dc, &mut m);
+    SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    let mut rect = RECT::default();
+    SendMessageW(edit, EM_GETRECT, 0, (&mut rect as *mut RECT) as isize);
+    let visible = ((rect.bottom - rect.top) / m.tmHeight.max(1)).max(1) as isize;
+    let lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
+    if lines <= visible {
+        if GetWindowLongW(edit, GWL_STYLE) as u32 & WS_VSCROLL != 0 {
+            ShowScrollBar(edit, SB_VERT, 0);
         }
-        MoveWindow(child, px(x, d), px(y, d), px(w, d), px(h, d), 1);
-        if edit {
-            let f = font(d, 16, 400, false);
-            let old = STATE.with_borrow_mut(|s| std::mem::replace(&mut s.edit_font, f));
-            SendMessageW(child, WM_SETFONT, f as usize, 1);
+    } else if GetWindowLongW(edit, GWL_STYLE) as u32 & WS_VSCROLL == 0 {
+        ShowScrollBar(edit, SB_VERT, 1);
+    }
+}
+
+// Move all native controls together. Never reset the decoded text or the
+// clipboard on WM_SIZE. Anchor the first visible character across reflow.
+pub unsafe fn arrange(hwnd: HWND) {
+    if IsIconic(hwnd) != 0 {
+        return;
+    }
+    let (l, d) = layout::geometry(hwnd);
+    let edit = GetDlgItem(hwnd, RESULT);
+    let first = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    let anchor = SendMessageW(edit, EM_LINEINDEX, first as usize, 0).max(0);
+    let changes = ITEMS.map(|(id, _)| {
+        let [x, y, w, h] = l.bounds(id);
+        (GetDlgItem(hwnd, id), px(x, d), px(y, d), px(w, d), px(h, d))
+    });
+    let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS;
+    let mut group = BeginDeferWindowPos(changes.len() as i32);
+    for (child, x, y, w, h) in changes {
+        if group.is_null() {
+            break;
+        }
+        group = DeferWindowPos(group, child, null_mut(), x, y, w, h, flags);
+    }
+    if group.is_null() || EndDeferWindowPos(group) == 0 {
+        for (child, x, y, w, h) in changes {
+            SetWindowPos(child, null_mut(), x, y, w, h, flags);
+        }
+    }
+    let height = px(l.font, d);
+    if STATE.with_borrow(|s| s.edit_font_px != height) {
+        let f = font(d, l.font, 400, false);
+        if !f.is_null() {
+            let old = STATE.with_borrow_mut(|s| {
+                s.edit_font_px = height;
+                std::mem::replace(&mut s.edit_font, f)
+            });
+            SendMessageW(edit, WM_SETFONT, f as usize, 0);
             if !old.is_null() {
                 DeleteObject(old);
             }
         }
-    };
-    for (id, label, r) in BUTTONS {
-        place(id, label, r);
     }
-    place(RESULT, "", [270, 201, 316, 92]);
+    scroll_bar(edit);
+    let line = SendMessageW(edit, EM_LINEFROMCHAR, anchor as usize, 0);
+    let current = SendMessageW(edit, EM_GETFIRSTVISIBLELINE, 0, 0);
+    if line != current {
+        SendMessageW(edit, EM_LINESCROLL, 0, line - current);
+    }
+    RedrawWindow(
+        hwnd,
+        null(),
+        null_mut(),
+        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME,
+    );
 }
 pub unsafe fn refresh(hwnd: HWND) {
     let (text, busy, many, can_clear) = STATE.with_borrow(|s| {
@@ -554,10 +702,12 @@ pub unsafe fn refresh(hwnd: HWND) {
         .replace('\n', "\r\n");
     SetWindowTextW(edit, wide(&value).as_ptr());
     SendMessageW(edit, EM_SETSEL, 0, 0);
-    let lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
-    ShowScrollBar(edit, SB_VERT, (lines > 4) as i32);
+    scroll_bar(edit);
     ShowWindow(edit, if text.is_some() { SW_SHOWNA } else { SW_HIDE });
-    for (id, _, _) in BUTTONS {
+    for (id, _) in ITEMS {
+        if id == RESULT {
+            continue;
+        }
         let btn = GetDlgItem(hwnd, id);
         let active = !busy
             && match id {

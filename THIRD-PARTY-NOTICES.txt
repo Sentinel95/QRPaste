@@ -1,4 +1,4 @@
-QR Paste 1.1.0 | Third-party components
+QR Paste 1.2.0 | Third-party components
 
 --------------------------------------------------------------
 adler2 2.0.1  |  0BSD OR MIT OR Apache-2.0

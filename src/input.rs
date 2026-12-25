@@ -247,7 +247,8 @@ fn decode_bytes(bytes: &[u8], dib: bool) -> Result<DynamicImage> {
     }
 }
 fn picture(img: &image::RgbaImage) -> Picture {
-    let ratio = (420. / img.width().max(img.height()) as f64).min(1.);
+    // Retain detail for larger displays. The decoder always uses the full image.
+    let ratio = (1440. / img.width().max(img.height()) as f64).min(1.);
     let w = (img.width() as f64 * ratio).round().max(1.) as u32;
     let h = (img.height() as f64 * ratio).round().max(1.) as u32;
     let mut bgra = image::imageops::thumbnail(img, w, h).into_raw();

@@ -1,4 +1,4 @@
-QR Paste 1.1.0
+QR Paste 1.2.0
 Windows 11 x64  |  Native Rust application
 
 Appearance
@@ -8,6 +8,17 @@ In Settings > Personalization > Colors, choose Light, Dark, or Custom.
 With Custom, the default app mode controls the window. The app updates
 while open and keeps your current scan. The icon stays black in both modes.
 QR Paste does not change Windows settings.
+
+Window size
+
+QR Paste opens on the monitor under your pointer. Its starting size uses
+the available space above or beside the taskbar and Windows display scaling.
+Drag an edge or corner to resize, double-click the title bar to maximize
+or restore, or use Windows Snap. Narrow windows stack the preview above
+the result. The preview keeps its proportions, and long results wrap and
+scroll. You can resize the window without having to scan the image again.
+
+On launch the app calculates a fresh size. It does not store window positions.
 
 Getting started
 

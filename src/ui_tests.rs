@@ -3,7 +3,7 @@ use super::*;
 use image::{ImageFormat, Rgba, RgbaImage};
 use std::io::Cursor;
 
-fn fixture(two: bool) -> Vec<u8> {
+pub(super) fn fixture(two: bool) -> Vec<u8> {
     let qr = include_bytes!("../tests/link.bin");
     let mut img =
         RgbaImage::from_pixel(if two { 550 } else { 260 }, 260, Rgba([255, 255, 255, 255]));
@@ -21,12 +21,11 @@ fn fixture(two: bool) -> Vec<u8> {
     img.write_to(&mut out, ImageFormat::Png).unwrap();
     out.into_inner()
 }
-unsafe fn snapshot(hwnd: HWND, path: &str) {
+pub(super) unsafe fn snapshot(hwnd: HWND, path: &str) {
     let Some(folder) = std::env::var_os("QR_TEST_OUTPUT") else {
         return;
     };
-    let d = dpi(hwnd);
-    let (w, h) = (px(WIDTH, d), px(HEIGHT, d));
+    let (w, h) = layout::client(hwnd);
     let dc = GetDC(hwnd);
     let mem = CreateCompatibleDC(dc);
     let mut info = BITMAPINFO::default();
@@ -79,11 +78,11 @@ unsafe fn snapshot(hwnd: HWND, path: &str) {
     DeleteDC(mem);
     ReleaseDC(hwnd, dc);
 }
-unsafe fn run_scan(hwnd: HWND, source: Source) {
+pub(super) unsafe fn run_scan(hwnd: HWND, source: Source) {
     start(hwnd, source);
     wait_for_scan(hwnd)
 }
-unsafe fn wait_for_scan(hwnd: HWND) {
+pub(super) unsafe fn wait_for_scan(hwnd: HWND) {
     for _ in 0..400 {
         SendMessageW(hwnd, WM_TIMER, 1, 0);
         if !STATE.with_borrow(|s| s.busy) {

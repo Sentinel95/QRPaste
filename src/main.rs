@@ -1,8 +1,13 @@
 #![windows_subsystem = "windows"]
 #![allow(unsafe_op_in_unsafe_fn)]
 mod input;
+mod layout;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod mock_clipboard;
+#[cfg(test)]
+mod resize_tests;
 mod theme;
 mod ui;
 
@@ -35,6 +40,10 @@ struct State {
     copied: bool,
     error: Option<&'static str>,
     edit_font: HFONT,
+    edit_font_px: i32,
+    monitor: HMONITOR,
+    dragging: bool,
+    fit_pending: bool,
     job: Option<Receiver<Work>>,
 }
 impl State {
@@ -139,6 +148,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             theme::apply(hwnd, msg == WM_THEMECHANGED);
             // Personalization may broadcast before Explorer has published its final accent.
             SetTimer(hwnd, 3, 250, None);
+            if msg == WM_SETTINGCHANGE && wp == SPI_SETWORKAREA as usize {
+                layout::schedule_fit(hwnd);
+            }
             return result;
         }
         WM_ACTIVATEAPP if wp != 0 => {
@@ -148,6 +160,44 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER if wp == 3 => {
             KillTimer(hwnd, 3);
             theme::apply(hwnd, false);
+        }
+        WM_GETMINMAXINFO if lp != 0 => {
+            layout::minimum(hwnd, &mut *(lp as *mut MINMAXINFO));
+        }
+        WM_ENTERSIZEMOVE => {
+            STATE.with_borrow_mut(|s| s.dragging = true);
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_EXITSIZEMOVE => {
+            let fit = STATE.with_borrow_mut(|s| {
+                s.dragging = false;
+                s.fit_pending
+            });
+            if fit {
+                layout::schedule_fit(hwnd);
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_MOVE if IsIconic(hwnd) == 0 => {
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let prev = STATE.with_borrow_mut(|s| std::mem::replace(&mut s.monitor, monitor));
+            if !prev.is_null() && monitor != prev {
+                layout::schedule_fit(hwnd);
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_DISPLAYCHANGE => {
+            layout::schedule_fit(hwnd);
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_TIMER if wp == 4 => {
+            KillTimer(hwnd, 4);
+            layout::fit_if_needed(hwnd);
+        }
+        WM_SIZE if wp != SIZE_MINIMIZED as usize => {
+            if !GetDlgItem(hwnd, RESULT).is_null() {
+                arrange(hwnd);
+            }
         }
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
@@ -199,8 +249,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 r.bottom - r.top,
                 SWP_NOACTIVATE | SWP_NOZORDER,
             );
-            controls(hwnd, false);
-            refresh(hwnd);
+            if !GetDlgItem(hwnd, RESULT).is_null() {
+                arrange(hwnd);
+            }
+            layout::schedule_fit(hwnd);
         }
         WM_DESTROY => {
             PostQuitMessage(0);
@@ -279,26 +331,12 @@ unsafe fn window() -> HWND {
         ..Default::default()
     };
     RegisterClassExW(&wc);
-    let style = WS_SYSMENU | WS_CAPTION | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-    let ex = WS_EX_ACCEPTFILES;
-    let d = GetDpiForSystem().max(96) as i32;
-    let mut r = RECT {
-        left: 0,
-        top: 0,
-        right: px(WIDTH, d),
-        bottom: px(HEIGHT, d),
-    };
-    AdjustWindowRectExForDpi(&mut r, style, 0, ex, d as u32);
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-    let mut area = RECT::default();
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0);
-    let x = area.left + ((area.right - area.left - w) / 2).max(0);
-    let y = area.top + ((area.bottom - area.top - h) / 2).max(0);
+    let [x, y, w, h] = layout::initial_bounds();
     let hwnd = CreateWindowExW(
-        ex,
+        layout::EX_STYLE,
         name,
         w!("QR Paste"),
-        style,
+        layout::STYLE,
         x,
         y,
         w,
@@ -309,7 +347,7 @@ unsafe fn window() -> HWND {
         null(),
     );
     if !hwnd.is_null() {
-        controls(hwnd, true);
+        controls(hwnd);
         theme::apply(hwnd, true);
         refresh(hwnd);
     }
