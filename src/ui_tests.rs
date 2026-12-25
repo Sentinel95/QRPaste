@@ -160,6 +160,62 @@ fn simulated_clipboard_roundtrip() {
     }
 }
 #[test]
+fn appearance_changes_preserve_scan() {
+    unsafe {
+        let hwnd = window();
+        assert!(!hwnd.is_null());
+        let actual = theme::system();
+        assert_eq!(theme::current(), actual);
+        eprintln!(
+            "Detected dark={}, contrast={}, primary=#{:06x}",
+            actual.dark, actual.high, actual.primary
+        );
+        let edit = GetDlgItem(hwnd, RESULT);
+        let a = theme::Palette::standard(false, 0x0067c0);
+        let b = theme::Palette::standard(true, 0x0067c0);
+        let c = theme::Palette::contrast_theme(0, 0xffffff, 0xffdd00, 0, 0xa0a0a0);
+        let d = theme::Palette::standard(true, 0x864fc1);
+        for (p, path) in [(a, "light-empty.png"), (b, "dark-empty.png")] {
+            theme::SIMULATED.set(Some(p));
+            SendMessageW(hwnd, WM_SETTINGCHANGE, 0, 0);
+            assert_eq!(theme::current(), p);
+            snapshot(hwnd, path);
+        }
+        run_scan(hwnd, Source::Bytes(fixture(false), false));
+        let expected = STATE.with_borrow(|s| s.text().unwrap().to_owned());
+        SendMessageW(edit, EM_SETSEL, 2, 12);
+        for (p, message, path) in [
+            (a, WM_THEMECHANGED, "light.png"),
+            (b, WM_SETTINGCHANGE, "dark.png"),
+            (d, WM_DWMCOLORIZATIONCOLORCHANGED, "accent.png"),
+            (c, WM_SYSCOLORCHANGE, "contrast.png"),
+        ] {
+            theme::SIMULATED.set(Some(p));
+            SendMessageW(hwnd, message, 0, 0);
+            SendMessageW(hwnd, WM_TIMER, 3, 0);
+            assert_eq!(theme::current(), p);
+            assert_eq!(
+                STATE.with_borrow(|s| s.text().unwrap().to_owned()),
+                expected
+            );
+            assert_eq!(SendMessageW(edit, EM_GETSEL, 0, 0), 2 | (12 << 16));
+            let dc = GetDC(edit);
+            let brush = SendMessageW(hwnd, WM_CTLCOLORSTATIC, dc as usize, edit as isize) as HBRUSH;
+            assert!(!brush.is_null());
+            assert_eq!(GetTextColor(dc), ui::color(p.ink));
+            assert_eq!(GetBkColor(dc), ui::color(p.card));
+            ReleaseDC(edit, dc);
+            SendMessageW(edit, EM_SETSEL, 0, 0);
+            snapshot(hwnd, path);
+            SendMessageW(edit, EM_SETSEL, 2, 12);
+        }
+        theme::SIMULATED.set(None);
+        SendMessageW(hwnd, WM_ACTIVATEAPP, 1, 0);
+        assert_eq!(theme::current(), actual);
+        DestroyWindow(hwnd);
+    }
+}
+#[test]
 fn window_and_actions() {
     unsafe {
         let hwnd = window();

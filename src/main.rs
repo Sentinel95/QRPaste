@@ -3,6 +3,7 @@
 mod input;
 #[cfg(test)]
 mod mock_clipboard;
+mod theme;
 mod ui;
 
 use input::{Page, Source};
@@ -133,6 +134,21 @@ unsafe fn action(hwnd: HWND, id: i32) {
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_THEMECHANGED | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            let result = DefWindowProcW(hwnd, msg, wp, lp);
+            theme::apply(hwnd, msg == WM_THEMECHANGED);
+            // Personalization may broadcast before Explorer has published its final accent.
+            SetTimer(hwnd, 3, 250, None);
+            return result;
+        }
+        WM_ACTIVATEAPP if wp != 0 => {
+            theme::apply(hwnd, false);
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        WM_TIMER if wp == 3 => {
+            KillTimer(hwnd, 3);
+            theme::apply(hwnd, false);
+        }
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -294,6 +310,7 @@ unsafe fn window() -> HWND {
     );
     if !hwnd.is_null() {
         controls(hwnd, true);
+        theme::apply(hwnd, true);
         refresh(hwnd);
     }
     hwnd

@@ -17,14 +17,7 @@ const BUTTONS: [(i32, &str, [i32; 4]); 6] = [
     (NEXT, "Next QR code", [378, 315, 32, 34]),
     (COPY, "Copy text", [461, 313, 125, 38]),
 ];
-const BG: u32 = 0xf6f7fc;
-const WHITE: u32 = 0xffffff;
-const INK: u32 = 0x171b32;
-const MUTED: u32 = 0x626b82;
-const LINE: u32 = 0xe0e3ee;
-const ACCENT: u32 = 0x5a46df;
-const GREEN: u32 = 0x147759;
-fn color(rgb: u32) -> u32 {
+pub fn color(rgb: u32) -> u32 {
     (rgb & 0xff00) | ((rgb & 255) << 16) | (rgb >> 16)
 }
 pub fn px(x: i32, dpi: i32) -> i32 {
@@ -144,18 +137,29 @@ impl Canvas {
         );
     }
     unsafe fn empty(&self, busy: bool) {
-        self.box_at([41, 161, 192, 192], 0xf4f3ff, 0xedebff, 12);
+        let pal = theme::current();
+        self.box_at([41, 161, 192, 192], pal.well, pal.rule, 12);
         // Four finder corners frame a small QR mark.
         for dx in 0..=1 {
             for dy in 0..=1 {
-                self.box_at([105 + dx * 49, 199 + dy * 61, 15, 3], ACCENT, ACCENT, 1);
-                self.box_at([105 + dx * 61, 199 + dy * 49, 3, 15], ACCENT, ACCENT, 1);
+                self.box_at(
+                    [105 + dx * 49, 199 + dy * 61, 15, 3],
+                    pal.accent,
+                    pal.accent,
+                    1,
+                );
+                self.box_at(
+                    [105 + dx * 61, 199 + dy * 49, 3, 15],
+                    pal.accent,
+                    pal.accent,
+                    1,
+                );
             }
         }
         for (x, y) in [(117, 211), (140, 211), (117, 234)] {
-            self.box_at([x, y, 17, 17], 0x7865e6, 0x7865e6, 3);
-            self.box_at([x + 4, y + 4, 9, 9], 0xf4f3ff, 0xf4f3ff, 1);
-            self.fill([x + 7, y + 7, 3, 3], 0x7865e6);
+            self.box_at([x, y, 17, 17], pal.accent, pal.accent, 3);
+            self.box_at([x + 4, y + 4, 9, 9], pal.well, pal.well, 1);
+            self.fill([x + 7, y + 7, 3, 3], pal.accent);
         }
         for r in [
             [140, 234, 6, 11],
@@ -163,7 +167,7 @@ impl Canvas {
             [146, 245, 11, 6],
             [140, 248, 3, 3],
         ] {
-            self.fill(r, 0x7865e6);
+            self.fill(r, pal.accent);
         }
         if busy {
             self.label(
@@ -171,7 +175,7 @@ impl Canvas {
                 [45, 278, 184, 26],
                 15,
                 600,
-                ACCENT,
+                pal.accent,
                 DT_CENTER,
             );
         } else {
@@ -180,7 +184,7 @@ impl Canvas {
                 [45, 276, 184, 24],
                 14,
                 600,
-                0x504692,
+                pal.ink,
                 DT_CENTER,
             );
             self.label(
@@ -188,14 +192,22 @@ impl Canvas {
                 [45, 299, 184, 22],
                 13,
                 400,
-                0x726c99,
+                pal.muted,
                 DT_CENTER,
             );
         }
     }
     unsafe fn render(&self, state: &State) {
-        self.fill([0, 0, WIDTH, HEIGHT], BG);
-        let ico = LoadIconW(GetModuleHandleW(null()), 1usize as _);
+        let pal = theme::current();
+        self.fill([0, 0, WIDTH, HEIGHT], pal.bg);
+        let ico = LoadImageW(
+            GetModuleHandleW(null()),
+            1usize as _,
+            IMAGE_ICON,
+            self.p(36),
+            self.p(36),
+            LR_SHARED,
+        );
         DrawIconEx(
             self.dc,
             self.p(24),
@@ -207,30 +219,47 @@ impl Canvas {
             null_mut(),
             DI_NORMAL,
         );
-        self.label("QR Paste", [72, 17, 240, 46], 25, 700, INK, DT_LEFT);
-        self.box_at([511, 27, 97, 28], 0xe5f5ef, 0xdaf0e7, 14);
-        self.box_at([527, 37, 8, 8], 0x189568, 0x189568, 4);
-        self.label("Offline", [544, 26, 60, 29], 13, 600, GREEN, DT_LEFT);
-        self.box_at([24, 146, 584, 226], 0xedeff7, 0xedeff7, 16);
-        self.box_at([24, 144, 584, 226], WHITE, LINE, 16);
-        self.fill([250, 165, 1, 184], 0xebedf5);
+        self.label("QR Paste", [72, 17, 240, 46], 25, 700, pal.ink, DT_LEFT);
+        self.box_at(
+            [511, 27, 97, 28],
+            pal.good_bg,
+            if pal.high { pal.ink } else { pal.good_bg },
+            14,
+        );
+        self.box_at([527, 37, 8, 8], pal.good, pal.good, 4);
+        self.label("Offline", [544, 26, 60, 29], 13, 600, pal.good, DT_LEFT);
+        self.box_at([24, 146, 584, 226], pal.shadow, pal.shadow, 16);
+        self.box_at([24, 144, 584, 226], pal.card, pal.edge, 16);
+        self.fill([250, 165, 1, 184], pal.rule);
         let page = state.current();
         if let Some(p) = page {
-            self.box_at([41, 161, 192, 192], WHITE, LINE, 12);
+            self.box_at(
+                [41, 161, 192, 192],
+                if pal.high { pal.card } else { 0xffffff },
+                pal.edge,
+                12,
+            );
             self.preview(&p.thumb);
         } else {
             self.empty(state.busy);
         }
-        self.label("Decoded text", [270, 163, 182, 28], 17, 600, INK, DT_LEFT);
+        self.label(
+            "Decoded text",
+            [270, 163, 182, 28],
+            17,
+            600,
+            pal.ink,
+            DT_LEFT,
+        );
         if let Some(p) = page.and_then(|p| p.payload.as_ref()) {
             let width = (p.kind.len() as i32 * 7 + 24).max(55);
-            self.box_at([586 - width, 165, width, 25], 0xefedff, 0xefedff, 8);
+            self.box_at([586 - width, 165, width, 25], pal.tint, pal.tint, 8);
             self.label(
                 p.kind,
                 [586 - width, 164, width, 26],
                 12,
                 600,
-                ACCENT,
+                pal.accent,
                 DT_CENTER,
             );
         } else if page.is_some() {
@@ -239,7 +268,7 @@ impl Canvas {
                 [270, 204, 317, 25],
                 15,
                 600,
-                INK,
+                pal.ink,
                 DT_LEFT,
             );
             self.label(
@@ -247,7 +276,7 @@ impl Canvas {
                 [270, 233, 317, 23],
                 14,
                 400,
-                MUTED,
+                pal.muted,
                 DT_LEFT,
             );
             self.label(
@@ -255,7 +284,7 @@ impl Canvas {
                 [270, 255, 317, 23],
                 14,
                 400,
-                MUTED,
+                pal.muted,
                 DT_LEFT,
             );
         } else {
@@ -268,18 +297,18 @@ impl Canvas {
                 [270, 205, 317, 25],
                 15,
                 400,
-                MUTED,
+                pal.muted,
                 DT_LEFT,
             );
         }
-        self.fill([270, 301, 316, 1], 0xedf0f6);
+        self.fill([270, 301, 316, 1], pal.rule);
         if state.pages.len() > 1 {
             self.label(
                 &format!("{} of {}", state.index + 1, state.pages.len()),
                 [302, 315, 76, 34],
                 13,
                 600,
-                MUTED,
+                pal.muted,
                 DT_CENTER,
             );
         } else if let Some(p) = page.and_then(|p| p.payload.as_ref()) {
@@ -289,27 +318,27 @@ impl Canvas {
             } else {
                 format!("{count} characters")
             };
-            self.label(&s, [270, 315, 180, 34], 13, 400, MUTED, DT_LEFT);
+            self.label(&s, [270, 315, 180, 34], 13, 400, pal.muted, DT_LEFT);
         }
         let (glyph, status, c) = if let Some(e) = state.error {
-            ("\u{e7ba}", e, 0xaa4119)
+            ("\u{e7ba}", e, pal.error)
         } else if state.copied {
-            ("\u{e73e}", "Text copied to the clipboard.", GREEN)
+            ("\u{e73e}", "Text copied to the clipboard.", pal.good)
         } else if state.busy {
-            ("\u{e9d9}", "Scanning on this device...", MUTED)
+            ("\u{e9d9}", "Scanning on this device...", pal.muted)
         } else if state.pages.len() > 1 {
             (
                 "\u{e73e}",
                 "Multiple codes found. Use the arrows to view each result.",
-                GREEN,
+                pal.good,
             )
         } else if state.text().is_some() {
-            ("\u{e73e}", "QR code decoded.", GREEN)
+            ("\u{e73e}", "QR code decoded.", pal.good)
         } else {
             (
                 "\u{e8c6}",
                 "Press Win + Shift + S to snip a QR code, then paste it here.",
-                MUTED,
+                pal.muted,
             )
         };
         self.label(glyph, [24, 382, 20, 28], 15, 400, c, DT_CENTER);
@@ -332,61 +361,86 @@ pub unsafe fn button(item: &DRAWITEMSTRUCT) {
     GetCursorPos(&mut pt);
     let hover = WindowFromPoint(pt) == item.hwndItem;
     let focus = item.itemState & ODS_FOCUS != 0;
-    let outer = if id <= CLEAR { BG } else { WHITE };
+    let pal = theme::current();
+    let outer = if id <= CLEAR { pal.bg } else { pal.card };
     c.fill([0, 0, w, h], outer);
     let (bg, fg, stroke) = if disabled {
+        let surface = if id == CLEAR || pal.high {
+            outer
+        } else {
+            pal.bg
+        };
         (
-            if id == CLEAR { BG } else { 0xf0f2f7 },
-            0x969eb0,
-            if id == CLEAR { BG } else { 0xf0f2f7 },
+            surface,
+            pal.disabled,
+            if pal.high { pal.disabled } else { surface },
         )
+    } else if pal.high {
+        if id == PASTE || down || hover {
+            (pal.primary, pal.primary_ink, pal.ink)
+        } else {
+            (pal.card, pal.ink, pal.edge)
+        }
     } else if id == PASTE {
-        (
+        let bg = theme::mix(
+            pal.primary,
+            pal.primary_ink,
             if down {
-                0x4332b3
+                12
             } else if hover {
-                0x503ad2
+                6
             } else {
-                ACCENT
+                0
             },
-            WHITE,
-            0x513ecf,
-        )
+        );
+        (bg, pal.primary_ink, bg)
     } else if id == COPY {
-        (
+        let bg = theme::mix(
+            pal.tint,
+            pal.primary,
             if down {
-                0xddd6ff
+                8
             } else if hover {
-                0xe7e2ff
+                5
             } else {
-                0xefedff
+                0
             },
-            ACCENT,
-            0xe3deff,
+        );
+        (
+            bg,
+            pal.accent,
+            theme::mix(pal.tint, pal.primary, if hover { 32 } else { 13 }),
         )
     } else if id == CLEAR {
-        (
-            if hover { 0xeceef7 } else { BG },
-            MUTED,
-            if hover { 0xe7eaf4 } else { BG },
-        )
+        let bg = theme::mix(
+            pal.bg,
+            pal.ink,
+            if down {
+                12
+            } else if hover {
+                6
+            } else {
+                0
+            },
+        );
+        (bg, pal.muted, bg)
     } else {
         (
             if down {
-                0xe5e7f5
+                pal.tint
             } else if hover {
-                0xf4f3ff
+                pal.well
             } else {
-                WHITE
+                pal.card
             },
-            INK,
-            if hover { 0xada3ec } else { 0xd7dbea },
+            pal.ink,
+            if hover { pal.accent } else { pal.edge },
         )
     };
     c.box_at(
         [0, 0, w, h],
         bg,
-        if focus && !disabled { 0x9785ed } else { stroke },
+        if focus && !disabled { pal.ink } else { stroke },
         9,
     );
     let (glyph, label) = match id {
@@ -402,8 +456,18 @@ pub unsafe fn button(item: &DRAWITEMSTRUCT) {
         c.label(label, [42, -1, 90, h], 14, 600, fg, DT_LEFT);
         c.box_at(
             [143, 9, 60, 24],
-            if disabled { bg } else { 0x7766e8 },
-            if disabled { bg } else { 0x8c7dee },
+            if disabled || pal.high {
+                bg
+            } else {
+                theme::mix(bg, fg, 7)
+            },
+            if disabled {
+                bg
+            } else if pal.high {
+                fg
+            } else {
+                theme::mix(bg, fg, 20)
+            },
             6,
         );
         c.label("Ctrl + V", [142, 8, 62, 25], 12, 600, fg, DT_CENTER);
@@ -516,7 +580,9 @@ pub unsafe fn refresh(hwnd: HWND) {
     InvalidateRect(hwnd, null(), 0);
 }
 pub unsafe fn edit_brush(dc: HDC) -> LRESULT {
-    SetTextColor(dc, color(INK));
-    SetBkColor(dc, color(WHITE));
-    GetStockObject(WHITE_BRUSH) as LRESULT
+    let pal = theme::current();
+    SetTextColor(dc, color(pal.ink));
+    SetBkColor(dc, color(pal.card));
+    SetDCBrushColor(dc, color(pal.card));
+    GetStockObject(DC_BRUSH) as LRESULT
 }

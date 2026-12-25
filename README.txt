@@ -1,5 +1,13 @@
-QR Paste 1.0.0
+QR Paste 1.1.0
 Windows 11 x64  |  Native Rust application
+
+Appearance
+
+QR Paste follows the Windows app mode, accent color and contrast theme.
+In Settings > Personalization > Colors, choose Light, Dark, or Custom.
+With Custom, the default app mode controls the window. The app updates
+while open and keeps your current scan. The icon stays black in both modes.
+QR Paste does not change Windows settings.
 
 Getting started
 
