@@ -251,7 +251,7 @@ fn parse(data: &[u8], version: usize) -> Option<Payload> {
     })
 }
 
-fn format_word(d: usize) -> usize {
+pub(crate) fn format_word(d: usize) -> usize {
     let mut b = d << 10;
     for i in (10..=14).rev() {
         if b & (1 << i) != 0 {
@@ -289,7 +289,7 @@ fn format(n: usize, at: impl Fn(usize, usize) -> u8) -> Option<usize> {
         .map(|(_, d)| d)
 }
 
-fn mask(k: usize, x: usize, y: usize) -> bool {
+pub(crate) fn mask(k: usize, x: usize, y: usize) -> bool {
     match k {
         0 => (x + y) % 2 == 0,
         1 => y % 2 == 0,
@@ -302,7 +302,7 @@ fn mask(k: usize, x: usize, y: usize) -> bool {
     }
 }
 
-fn reserved(n: usize, v: usize) -> Vec<bool> {
+pub(crate) fn reserved(n: usize, v: usize) -> Vec<bool> {
     let mut used = vec![false; n * n];
     for y in 0..n {
         for x in 0..n {

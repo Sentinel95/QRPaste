@@ -3,7 +3,7 @@ use super::*;
 use crate::layout::{MIN_H, MIN_W, client, frame, geometry};
 use crate::ui_tests::{fixture, run_scan, snapshot, wait_for_scan};
 
-unsafe fn resize(hwnd: HWND, w: i32, h: i32, scale: i32) {
+pub(super) unsafe fn resize(hwnd: HWND, w: i32, h: i32, scale: i32) {
     let mut r = RECT::default();
     assert_ne!(GetWindowRect(hwnd, &mut r), 0);
     let (cw, ch) = client(hwnd);
@@ -27,7 +27,7 @@ unsafe fn resize(hwnd: HWND, w: i32, h: i32, scale: i32) {
 
 unsafe fn check_controls(hwnd: HWND) {
     let (l, d) = geometry(hwnd);
-    for id in PASTE..=COPY {
+    for id in PASTE..=USE_SCAN {
         let ctl = GetDlgItem(hwnd, id);
         let mut r = RECT::default();
         assert_ne!(GetWindowRect(ctl, &mut r), 0);

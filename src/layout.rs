@@ -103,12 +103,30 @@ impl Layout {
     }
 
     pub fn bounds(&self, id: i32) -> Area {
+        let small = self.w < 590;
+        let segment = if small { 82 } else { 110 };
+        let height = if self.header_y < 30 { 32 } else { 38 };
+        let start = if small {
+            self.w - self.card[0] - segment * 2
+        } else {
+            self.w / 2 - segment + 18
+        };
         match id {
-            PASTE => self.paste,
-            OPEN => self.open,
+            SCAN_TAB | CREATE_TAB => [
+                start + if id == CREATE_TAB { segment } else { 0 },
+                self.header_y - height / 2,
+                segment,
+                height,
+            ],
+            PASTE | TEXT_PASTE => self.paste,
+            OPEN | USE_SCAN => self.open,
             CLEAR => self.clear,
             RESULT => self.edit,
-            COPY => self.copy,
+            DRAFT => {
+                let [x, y, w, h] = self.edit;
+                [x + 10, y + 7, w - 20, h - 14]
+            }
+            COPY | SAVE => self.copy,
             BACK => self.back,
             NEXT => self.next,
             _ => [0; 4],

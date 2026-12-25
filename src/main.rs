@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
 #![allow(unsafe_op_in_unsafe_fn)]
+mod create;
+#[cfg(test)]
+mod create_tests;
 mod input;
 mod layout;
 #[cfg(test)]
@@ -34,6 +37,8 @@ use windows_sys::{
 type Work = Result<Vec<Page>, &'static str>;
 #[derive(Default)]
 struct State {
+    create: bool,
+    draft: create::Draft,
     pages: Vec<Page>,
     index: usize,
     busy: bool,
@@ -82,6 +87,9 @@ unsafe fn start(hwnd: HWND, source: Source) {
     if STATE.with_borrow(|s| s.busy) {
         return;
     }
+    if STATE.with_borrow(|s| s.create) {
+        create::switch(hwnd, false);
+    }
     let (tx, rx) = mpsc::channel();
     STATE.with_borrow_mut(|s| {
         s.reset();
@@ -101,6 +109,14 @@ unsafe fn start(hwnd: HWND, source: Source) {
     }
 }
 unsafe fn action(hwnd: HWND, id: i32) {
+    if matches!(id, SCAN_TAB | CREATE_TAB) {
+        create::switch(hwnd, id == CREATE_TAB);
+        return;
+    }
+    if STATE.with_borrow(|s| s.create) {
+        create::action(hwnd, id);
+        return;
+    }
     if STATE.with_borrow(|s| s.busy) {
         return;
     }
@@ -214,8 +230,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             return 1;
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => return edit_brush(wp as HDC),
+        WM_COMMAND if (wp & 0xffff) == DRAFT as usize => match (wp >> 16) as u32 {
+            EN_CHANGE => create::changed(hwnd),
+            EN_SETFOCUS | EN_KILLFOCUS => {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            _ => {}
+        },
         WM_COMMAND if (wp >> 16) == BN_CLICKED as usize => action(hwnd, (wp & 0xffff) as i32),
-        WM_PASTE => action(hwnd, PASTE),
+        WM_PASTE => action(
+            hwnd,
+            if STATE.with_borrow(|s| s.create) {
+                TEXT_PASTE
+            } else {
+                PASTE
+            },
+        ),
         WM_DROPFILES => {
             let source = input::drop_file(wp as _);
             DragFinish(wp as _);
@@ -277,6 +307,47 @@ unsafe fn keyboard(hwnd: HWND, msg: &MSG) -> bool {
     let shift = GetKeyState(VK_SHIFT as i32) < 0;
     let focus = GetFocus();
     let edit = GetDlgItem(hwnd, RESULT);
+    let creating = STATE.with_borrow(|s| s.create);
+    if ctrl && matches!(key, VK_TAB | VK_1 | VK_2) {
+        create::switch(
+            hwnd,
+            if key == VK_TAB {
+                !creating
+            } else {
+                key == VK_2
+            },
+        );
+        return true;
+    }
+    if matches!(GetDlgCtrlID(focus), SCAN_TAB | CREATE_TAB) && matches!(key, VK_LEFT | VK_RIGHT) {
+        create::switch(hwnd, key == VK_RIGHT);
+        return true;
+    }
+    if creating {
+        let field = GetDlgItem(hwnd, DRAFT);
+        match key {
+            VK_S if ctrl => {
+                if msg.lParam & (1 << 30) == 0 {
+                    action(hwnd, SAVE);
+                }
+            }
+            VK_V if ctrl => action(hwnd, TEXT_PASTE),
+            VK_INSERT if shift => action(hwnd, TEXT_PASTE),
+            VK_A if ctrl => {
+                SetFocus(field);
+                SendMessageW(field, EM_SETSEL, 0, -1);
+            }
+            VK_TAB => {}
+            VK_RETURN if focus != field => action(hwnd, GetDlgCtrlID(focus)),
+            VK_ESCAPE => {
+                SetFocus(field);
+            }
+            _ => return false,
+        }
+        if key != VK_TAB {
+            return true;
+        }
+    }
     match key {
         VK_V if ctrl => action(hwnd, PASTE),
         VK_INSERT if shift => action(hwnd, PASTE),

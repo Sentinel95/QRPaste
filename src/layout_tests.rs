@@ -51,6 +51,15 @@ fn separate([x, y, w, h]: Area, [a, b, c, d]: Area) -> bool {
     x + w <= a || a + c <= x || y + h <= b || b + d <= y
 }
 fn verify(l: Layout) {
+    let scan = l.bounds(crate::SCAN_TAB);
+    let create = l.bounds(crate::CREATE_TAB);
+    let header = [0, 0, l.w, l.paste[1]];
+    assert!(inside(scan, header) && inside(create, header) && separate(scan, create));
+    assert!(scan[0] >= l.card[0] + if l.header_y < 30 { 132 } else { 158 });
+    if l.w >= 590 {
+        assert!(create[0] + create[2] <= l.w - l.card[0] - 97);
+    }
+    assert!(inside(l.bounds(crate::DRAFT), l.edit));
     let outer = [0, 0, l.w, l.h];
     let parts = [l.paste, l.open, l.clear, l.card];
     for (i, r) in parts.iter().enumerate() {

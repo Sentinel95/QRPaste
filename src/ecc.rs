@@ -1,6 +1,6 @@
 //! Correct QR Model 2 codewords and reassemble data blocks.
 // Format bits order M, L, H, Q. Index is version minus one.
-const BLOCKS: [[u8; 40]; 4] = [
+pub(crate) const BLOCKS: [[u8; 40]; 4] = [
     [
         1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23,
         25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49,
@@ -18,7 +18,7 @@ const BLOCKS: [[u8; 40]; 4] = [
         34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68,
     ],
 ];
-const PARITY: [[u8; 40]; 4] = [
+pub(crate) const PARITY: [[u8; 40]; 4] = [
     [
         10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28,
         28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
@@ -63,6 +63,27 @@ fn mul(a: u8, b: u8) -> u8 {
 }
 fn inv(a: u8) -> u8 {
     TABLE.0[255 - TABLE.1[a as usize]]
+}
+
+// Systematic Reed-Solomon parity in the same QR field as the reader.
+pub(crate) fn parity(data: &[u8], degree: usize) -> Vec<u8> {
+    let mut generator = vec![1];
+    for &root in &TABLE.0[..degree] {
+        generator.push(0);
+        for j in (1..generator.len()).rev() {
+            generator[j] ^= mul(generator[j - 1], root);
+        }
+    }
+    let mut remainder = vec![0; degree];
+    for &b in data {
+        let lead = b ^ remainder[0];
+        remainder.rotate_left(1);
+        remainder[degree - 1] = 0;
+        for (dst, &coef) in remainder.iter_mut().zip(&generator[1..]) {
+            *dst ^= mul(lead, coef);
+        }
+    }
+    remainder
 }
 fn eval(p: &[u8], x: u8) -> u8 {
     p.iter().fold(0, |v, &b| mul(v, x) ^ b)

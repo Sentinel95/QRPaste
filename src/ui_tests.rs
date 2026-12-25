@@ -39,7 +39,7 @@ pub(super) unsafe fn snapshot(hwnd: HWND, path: &str) {
     assert!(!bmp.is_null());
     let old = SelectObject(mem, bmp);
     paint(hwnd, mem);
-    for id in PASTE..=COPY {
+    for id in PASTE..=USE_SCAN {
         let ctl = GetDlgItem(hwnd, id);
         if GetWindowLongW(ctl, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
             continue;

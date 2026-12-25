@@ -1,4 +1,5 @@
 mod ecc;
+pub mod encode;
 mod symbol;
 pub use symbol::Payload;
 

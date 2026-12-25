@@ -208,17 +208,19 @@ pub unsafe fn apply(hwnd: HWND, force: bool) {
         (&dark as *const i32).cast(),
         size_of::<i32>() as u32,
     );
-    let edit = GetDlgItem(hwnd, RESULT);
-    if !edit.is_null() && (force || previous.dark != next.dark || previous.high != next.high) {
-        SetWindowTheme(
-            edit,
-            if dark != 0 {
-                w!("DarkMode_Explorer")
-            } else {
-                null()
-            },
-            null(),
-        );
+    for id in [RESULT, DRAFT] {
+        let edit = GetDlgItem(hwnd, id);
+        if !edit.is_null() && (force || previous.dark != next.dark || previous.high != next.high) {
+            SetWindowTheme(
+                edit,
+                if dark != 0 {
+                    w!("DarkMode_Explorer")
+                } else {
+                    null()
+                },
+                null(),
+            );
+        }
     }
     // Redraw only. Recreating the edit control would lose selection and scroll position.
     RedrawWindow(
