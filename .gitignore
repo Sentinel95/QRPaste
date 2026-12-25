@@ -1,0 +1,19 @@
+# Cargo output and local packaging
+/target/
+/dist/
+*.exe
+*.pdb
+*.zip
+*.tmp
+
+# Editor state and local environment
+/.vs/
+/.vscode/
+/.idea/
+*.user
+.env
+.env.*
+__pycache__/
+Thumbs.db
+Desktop.ini
+.DS_Store

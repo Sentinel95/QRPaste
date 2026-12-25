@@ -1,0 +1,350 @@
+#![windows_subsystem = "windows"]
+#![allow(unsafe_op_in_unsafe_fn)]
+mod input;
+#[cfg(test)]
+mod mock_clipboard;
+mod ui;
+
+use input::{Page, Source};
+use std::{
+    cell::RefCell,
+    mem::size_of,
+    ptr::*,
+    sync::mpsc::{self, Receiver, TryRecvError},
+};
+use ui::*;
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::DragFinish,
+            WindowsAndMessaging::*,
+        },
+    },
+    core::w,
+};
+type Work = Result<Vec<Page>, &'static str>;
+#[derive(Default)]
+struct State {
+    pages: Vec<Page>,
+    index: usize,
+    busy: bool,
+    copied: bool,
+    error: Option<&'static str>,
+    edit_font: HFONT,
+    job: Option<Receiver<Work>>,
+}
+impl State {
+    fn current(&self) -> Option<&Page> {
+        self.pages.get(self.index)
+    }
+    fn text(&self) -> Option<&str> {
+        self.current()?.payload.as_ref().map(|v| v.text.as_str())
+    }
+    fn reset(&mut self) {
+        self.pages.clear();
+        self.index = 0;
+        self.error = None;
+        self.copied = false;
+    }
+}
+thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+unsafe fn finish(hwnd: HWND, result: Work) {
+    KillTimer(hwnd, 1);
+    STATE.with_borrow_mut(|s| {
+        s.busy = false;
+        s.job = None;
+        s.reset();
+        match result {
+            Ok(p) => s.pages = p,
+            Err(e) => s.error = Some(e),
+        }
+    });
+    refresh(hwnd);
+}
+unsafe fn start(hwnd: HWND, source: Source) {
+    if STATE.with_borrow(|s| s.busy) {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    STATE.with_borrow_mut(|s| {
+        s.reset();
+        s.busy = true;
+        s.job = Some(rx);
+    });
+    refresh(hwnd);
+    let task = std::thread::Builder::new()
+        .name("QR reader".into())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(|| input::process(source))
+                .unwrap_or(Err("Can't process this image. Try a new snip."));
+            let _ = tx.send(result);
+        });
+    if task.is_err() || SetTimer(hwnd, 1, 25, None) == 0 {
+        finish(hwnd, Err("Couldn't start the scanner. Please try again."));
+    }
+}
+unsafe fn action(hwnd: HWND, id: i32) {
+    if STATE.with_borrow(|s| s.busy) {
+        return;
+    }
+    match id {
+        PASTE => match input::paste(hwnd) {
+            Ok(src) => start(hwnd, src),
+            Err(e) => finish(hwnd, Err(e)),
+        },
+        OPEN => {
+            if let Some(src) = input::choose(hwnd) {
+                start(hwnd, src)
+            }
+        }
+        CLEAR => finish(hwnd, Ok(vec![])),
+        BACK | NEXT => {
+            STATE.with_borrow_mut(|s| {
+                let n = s.pages.len();
+                if n > 1 {
+                    s.index = (s.index + if id == NEXT { 1 } else { n - 1 }) % n;
+                    s.copied = false;
+                    s.error = None;
+                }
+            });
+            refresh(hwnd);
+        }
+        COPY => {
+            let Some(text) = STATE.with_borrow(|s| s.text().map(str::to_owned)) else {
+                return;
+            };
+            let result = input::copy(hwnd, &text);
+            STATE.with_borrow_mut(|s| {
+                s.copied = result.is_ok();
+                s.error = result.err();
+            });
+            InvalidateRect(hwnd, null(), 0);
+            SetTimer(hwnd, 2, 2500, None);
+        }
+        _ => {}
+    }
+}
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            paint(hwnd, dc);
+            EndPaint(hwnd, &ps);
+        }
+        WM_PRINTCLIENT => paint(hwnd, wp as HDC),
+        WM_DRAWITEM => {
+            if lp != 0 {
+                button(&*(lp as *const DRAWITEMSTRUCT));
+            }
+            return 1;
+        }
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => return edit_brush(wp as HDC),
+        WM_COMMAND if (wp >> 16) == BN_CLICKED as usize => action(hwnd, (wp & 0xffff) as i32),
+        WM_PASTE => action(hwnd, PASTE),
+        WM_DROPFILES => {
+            let source = input::drop_file(wp as _);
+            DragFinish(wp as _);
+            if let Some(src) = source {
+                start(hwnd, src);
+            }
+        }
+        WM_TIMER if wp == 1 => {
+            let ready = STATE.with_borrow(|s| s.job.as_ref().map(Receiver::try_recv));
+            match ready {
+                Some(Ok(out)) => finish(hwnd, out),
+                Some(Err(TryRecvError::Disconnected)) => {
+                    finish(hwnd, Err("Couldn't process the image. Try another snip."))
+                }
+                _ => {}
+            }
+        }
+        WM_TIMER if wp == 2 => {
+            KillTimer(hwnd, 2);
+            STATE.with_borrow_mut(|s| s.copied = false);
+            InvalidateRect(hwnd, null(), 0);
+        }
+        WM_DPICHANGED => {
+            let r = *(lp as *const RECT);
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            controls(hwnd, false);
+            refresh(hwnd);
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+        }
+        WM_NCDESTROY => {
+            STATE.with_borrow_mut(|s| {
+                if !s.edit_font.is_null() {
+                    DeleteObject(s.edit_font);
+                }
+                *s = State::default();
+            });
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    0
+}
+
+unsafe fn keyboard(hwnd: HWND, msg: &MSG) -> bool {
+    let key = msg.wParam as u16;
+    let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+    let shift = GetKeyState(VK_SHIFT as i32) < 0;
+    let focus = GetFocus();
+    let edit = GetDlgItem(hwnd, RESULT);
+    match key {
+        VK_V if ctrl => action(hwnd, PASTE),
+        VK_INSERT if shift => action(hwnd, PASTE),
+        VK_O if ctrl => action(hwnd, OPEN),
+        VK_C if ctrl => {
+            let sel = SendMessageW(edit, EM_GETSEL, 0, 0) as u32;
+            if focus == edit && (sel >> 16) != (sel & 0xffff) {
+                return false;
+            }
+            action(hwnd, COPY)
+        }
+        VK_A if ctrl && STATE.with_borrow(|s| s.text().is_some()) => {
+            SetFocus(edit);
+            SendMessageW(edit, EM_SETSEL, 0, -1);
+        }
+        VK_ESCAPE => action(hwnd, CLEAR),
+        VK_TAB => {
+            let next = GetNextDlgTabItem(
+                hwnd,
+                if focus == hwnd { null_mut() } else { focus },
+                shift as i32,
+            );
+            if !next.is_null() {
+                SetFocus(next);
+            }
+        }
+        VK_RETURN if focus != edit => {
+            let id = GetDlgCtrlID(focus);
+            action(hwnd, if id > 0 { id } else { PASTE });
+        }
+        VK_LEFT | VK_RIGHT if focus != edit && STATE.with_borrow(|s| s.pages.len() > 1) => {
+            action(hwnd, if key == VK_LEFT { BACK } else { NEXT })
+        }
+        _ => return false,
+    }
+    true
+}
+
+unsafe fn window() -> HWND {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    let inst = GetModuleHandleW(null());
+    let name = w!("QRPaste.Window.v1");
+    let wc = WNDCLASSEXW {
+        cbSize: size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(proc),
+        hInstance: inst,
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        hIcon: LoadIconW(inst, 1usize as _),
+        hIconSm: LoadImageW(inst, 1usize as _, IMAGE_ICON, 16, 16, LR_SHARED),
+        lpszClassName: name,
+        ..Default::default()
+    };
+    RegisterClassExW(&wc);
+    let style = WS_SYSMENU | WS_CAPTION | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    let ex = WS_EX_ACCEPTFILES;
+    let d = GetDpiForSystem().max(96) as i32;
+    let mut r = RECT {
+        left: 0,
+        top: 0,
+        right: px(WIDTH, d),
+        bottom: px(HEIGHT, d),
+    };
+    AdjustWindowRectExForDpi(&mut r, style, 0, ex, d as u32);
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let mut area = RECT::default();
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0);
+    let x = area.left + ((area.right - area.left - w) / 2).max(0);
+    let y = area.top + ((area.bottom - area.top - h) / 2).max(0);
+    let hwnd = CreateWindowExW(
+        ex,
+        name,
+        w!("QR Paste"),
+        style,
+        x,
+        y,
+        w,
+        h,
+        null_mut(),
+        null_mut(),
+        inst,
+        null(),
+    );
+    if !hwnd.is_null() {
+        controls(hwnd, true);
+        refresh(hwnd);
+    }
+    hwnd
+}
+
+fn main() {
+    unsafe {
+        let hwnd = window();
+        if hwnd.is_null() {
+            MessageBoxW(
+                null_mut(),
+                w!("Could not create the QR Paste window."),
+                w!("QR Paste"),
+                MB_ICONERROR,
+            );
+            return;
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        UpdateWindow(hwnd);
+        if let Some(path) = std::env::args_os().nth(1) {
+            start(hwnd, Source::File(path.into()));
+        }
+        let mut msg = MSG::default();
+        let mut hover = null_mut();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN && keyboard(hwnd, &msg) {
+                continue;
+            }
+            if msg.message == WM_MOUSEMOVE && hover != msg.hwnd {
+                hover = msg.hwnd;
+                if !hover.is_null() && hover != hwnd {
+                    let mut t = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hover,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut t);
+                    InvalidateRect(hover, null(), 0);
+                }
+            }
+            if msg.message == WM_MOUSELEAVE {
+                if !msg.hwnd.is_null() {
+                    InvalidateRect(msg.hwnd, null(), 0);
+                }
+                hover = null_mut();
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+#[cfg(test)]
+mod ui_tests;
