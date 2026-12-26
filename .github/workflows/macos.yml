@@ -8,13 +8,17 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: "1.101.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Check for Apple silicon
         run: test "$(uname -m)" = arm64
+      - name: Install the Rust version used for the release
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       - name: Test QR processing and AppKit focus, then build and verify the DMG
         run: bash macos/build.sh
