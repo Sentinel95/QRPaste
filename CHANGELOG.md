@@ -1,6 +1,10 @@
 # QR Paste version history
 
-Each tag contains the source imported from the corresponding Windows release. The commits record the imports, with one snapshot per version.
+## v1.3.2 · macOS
+
+- Remove the overlapping focus outline on the Scan QR tab at launch. Keyboard navigation still shows which control has focus.
+- Center the drop prompt on Retina displays and use the Windows layout for both tabs, including compact and stacked views.
+- Add the Apple silicon app, build script and Mac tests to the public source tree. The Windows download remains at v1.3.0.
 
 ## v1.3.0
 

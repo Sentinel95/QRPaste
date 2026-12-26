@@ -3,6 +3,57 @@ use super::*;
 use image::{ImageFormat, Rgba, RgbaImage};
 use std::io::Cursor;
 
+/// The screenshots produced here exercise the shared painter with both shortcut
+/// sets. They use the GDI backend, so they are previews, not native Mac captures.
+#[test]
+fn compare_desktop_layouts() {
+    use crate::resize_tests::resize;
+    unsafe {
+        let hwnd = window();
+        assert!(!hwnd.is_null());
+        let pair = |name: &str| {
+            for (key, prefix) in [(false, "windows"), (true, "mac-preview")] {
+                MAC_KEYS.set(key);
+                snapshot(hwnd, &format!("{prefix}-{name}.png"));
+            }
+            MAC_KEYS.set(false);
+        };
+        for dark in [true, false] {
+            let p = theme::Palette::standard(dark, 0x0067c0);
+            theme::SIMULATED.set(Some(p));
+            SendMessageW(hwnd, WM_SETTINGCHANGE, 0, 0);
+            resize(hwnd, 967, 554, 96);
+            action(hwnd, SCAN_TAB);
+            action(hwnd, CLEAR);
+            pair(if dark { "scan" } else { "light-scan" });
+            run_scan(hwnd, Source::Bytes(fixture(false), false));
+            pair(if dark { "decoded" } else { "light-decoded" });
+            action(hwnd, CREATE_TAB);
+            action(hwnd, CLEAR);
+            pair(if dark {
+                "create-empty"
+            } else {
+                "light-create-empty"
+            });
+            let msg = wide("Kumusta!\r\nThis is my first QR code.");
+            let field = GetDlgItem(hwnd, DRAFT);
+            SendMessageW(field, EM_SETSEL, 0, -1);
+            SendMessageW(field, EM_REPLACESEL, 1, msg.as_ptr() as isize);
+            assert!(STATE.with_borrow(|s| s.draft.code.is_some()));
+            pair(if dark { "create" } else { "light-create" });
+            resize(hwnd, 512, 700, 96);
+            pair(if dark {
+                "portrait-create"
+            } else {
+                "light-portrait-create"
+            });
+        }
+        theme::SIMULATED.set(None);
+        TEST_DPI.set(None);
+        DestroyWindow(hwnd);
+    }
+}
+
 pub(super) fn fixture(two: bool) -> Vec<u8> {
     let qr = include_bytes!("../tests/link.bin");
     let mut img =
