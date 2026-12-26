@@ -300,9 +300,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 unsafe fn keyboard(hwnd: HWND, msg: &MSG) -> bool {
-    let key = msg.wParam as u16;
     let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
     let shift = GetKeyState(VK_SHIFT as i32) < 0;
+    keyboard_with_modifiers(hwnd, msg, ctrl, shift)
+}
+
+unsafe fn keyboard_with_modifiers(hwnd: HWND, msg: &MSG, ctrl: bool, shift: bool) -> bool {
+    let key = msg.wParam as u16;
     let focus = GetFocus();
     let edit = GetDlgItem(hwnd, RESULT);
     let creating = STATE.with_borrow(|s| s.create);

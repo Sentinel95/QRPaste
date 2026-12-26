@@ -67,6 +67,13 @@ pub unsafe fn minimum(hwnd: HWND, limits: &mut MINMAXINFO) {
     let work = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
     limits.ptMinTrackSize.x = (px(MIN_W, d) + fw).min(work.right - work.left);
     limits.ptMinTrackSize.y = (px(MIN_H, d) + fh).min(work.bottom - work.top);
+    // Hidden test windows simulate displays larger than the CI desktop.
+    // Let Windows size them to the requested viewport before checking the controls.
+    #[cfg(test)]
+    if let Some((width, height)) = resize_tests::TEST_WINDOW_SIZE.get() {
+        limits.ptMaxTrackSize.x = limits.ptMaxTrackSize.x.max(width);
+        limits.ptMaxTrackSize.y = limits.ptMaxTrackSize.y.max(height);
+    }
 }
 
 // Keep manual sizes intact unless the user has crossed to a smaller

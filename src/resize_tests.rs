@@ -3,6 +3,10 @@ use super::*;
 use crate::layout::{MIN_H, MIN_W, client, frame, geometry};
 use crate::ui_tests::{fixture, run_scan, snapshot, wait_for_scan};
 
+thread_local! {
+    pub(super) static TEST_WINDOW_SIZE: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
 pub(super) unsafe fn resize(hwnd: HWND, w: i32, h: i32, scale: i32) {
     let mut r = RECT::default();
     assert_ne!(GetWindowRect(hwnd, &mut r), 0);
@@ -15,12 +19,14 @@ pub(super) unsafe fn resize(hwnd: HWND, w: i32, h: i32, scale: i32) {
         bottom: r.top + px(h, scale) + fh,
     };
     TEST_DPI.set(Some(scale));
+    TEST_WINDOW_SIZE.set(Some((target.right - target.left, target.bottom - target.top)));
     SendMessageW(
         hwnd,
         WM_DPICHANGED,
         (scale as usize) * 65537,
         (&target as *const RECT) as isize,
     );
+    TEST_WINDOW_SIZE.set(None);
     assert_eq!(client(hwnd), (px(w, scale), px(h, scale)));
     check_controls(hwnd);
 }

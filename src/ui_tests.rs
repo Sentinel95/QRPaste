@@ -173,16 +173,16 @@ fn simulated_clipboard_roundtrip() {
             GlobalUnlock(h);
             assert!(!SetClipboardData(fmt, h).is_null());
             CloseClipboard();
-            let mut keys = [0u8; 256];
-            keys[VK_CONTROL as usize] = 0x80;
-            assert_ne!(SetKeyboardState(keys.as_ptr()), 0);
+            // Simulate Ctrl with the message so live keyboard activity and
+            // focus changes on other test windows cannot overwrite it.
             let key = |key: u16| MSG {
                 hwnd,
                 message: WM_KEYDOWN,
                 wParam: key as usize,
                 ..Default::default()
             };
-            assert!(keyboard(hwnd, &key(VK_V)));
+            assert!(!keyboard_with_modifiers(hwnd, &key(VK_V), false, false));
+            assert!(keyboard_with_modifiers(hwnd, &key(VK_V), true, false));
             wait_for_scan(hwnd);
             let expected = "https://example.org/qr?test=1";
             assert_eq!(
@@ -190,7 +190,8 @@ fn simulated_clipboard_roundtrip() {
                 Some(expected.to_owned())
             );
             assert_ne!(IsClipboardFormatAvailable(fmt), 0);
-            assert!(keyboard(hwnd, &key(VK_C)));
+            assert!(!keyboard_with_modifiers(hwnd, &key(VK_C), false, false));
+            assert!(keyboard_with_modifiers(hwnd, &key(VK_C), true, false));
             assert_ne!(OpenClipboard(hwnd), 0);
             let txt = GetClipboardData(13);
             assert!(!txt.is_null());
