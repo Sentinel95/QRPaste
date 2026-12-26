@@ -1,6 +1,7 @@
 //! Create-tab data stays in memory until the user explicitly chooses a PNG destination.
 use super::*;
-use qr_paste::encode::{self, Code};
+use qr_paste::encode;
+use qr_paste::encode::Code;
 use std::{
     ffi::OsString,
     fs,
@@ -10,13 +11,7 @@ use std::{
 };
 use windows_sys::Win32::UI::Controls::Dialogs::*;
 
-#[derive(Default)]
-pub struct Draft {
-    pub code: Option<Code>,
-    pub bytes: usize,
-    pub error: Option<&'static str>,
-    pub saved: bool,
-}
+pub use qr_paste::desktop::Draft;
 
 pub unsafe fn changed(hwnd: HWND) {
     let edit = GetDlgItem(hwnd, DRAFT);

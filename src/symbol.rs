@@ -73,6 +73,11 @@ fn convert(data: &[u8], cp: u32) -> Option<String> {
     if cp == u32::MAX {
         return None;
     }
+    convert_legacy(data, cp)
+}
+
+#[cfg(windows)]
+fn convert_legacy(data: &[u8], cp: u32) -> Option<String> {
     let mut buf = vec![0u16; data.len() * 2];
     let n = unsafe {
         windows_sys::Win32::Globalization::MultiByteToWideChar(
@@ -88,6 +93,54 @@ fn convert(data: &[u8], cp: u32) -> Option<String> {
         return None;
     }
     String::from_utf16(&buf[..n as usize]).ok()
+}
+
+#[cfg(target_os = "macos")]
+fn convert_legacy(data: &[u8], cp: u32) -> Option<String> {
+    use std::ffi::c_void;
+    type Ref = *const c_void;
+    #[repr(C)]
+    struct Range {
+        location: isize,
+        length: isize,
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringConvertWindowsCodepageToEncoding(cp: u32) -> u32;
+        fn CFStringCreateWithBytes(a: Ref, p: *const u8, len: isize, enc: u32, external: u8)
+        -> Ref;
+        fn CFStringGetLength(s: Ref) -> isize;
+        fn CFStringGetCharacters(s: Ref, range: Range, output: *mut u16);
+        fn CFRelease(value: Ref);
+    }
+    unsafe {
+        let enc = CFStringConvertWindowsCodepageToEncoding(cp);
+        if enc == u32::MAX {
+            return None;
+        }
+        let s =
+            CFStringCreateWithBytes(std::ptr::null(), data.as_ptr(), data.len() as isize, enc, 0);
+        if s.is_null() {
+            return None;
+        }
+        let length = CFStringGetLength(s);
+        let mut buf = vec![0; length as usize];
+        CFStringGetCharacters(
+            s,
+            Range {
+                location: 0,
+                length,
+            },
+            buf.as_mut_ptr(),
+        );
+        CFRelease(s);
+        String::from_utf16(&buf).ok()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn convert_legacy(_: &[u8], _: u32) -> Option<String> {
+    None
 }
 
 fn parse(data: &[u8], version: usize) -> Option<Payload> {
