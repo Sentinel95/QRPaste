@@ -8,8 +8,15 @@ publish = false
 name = "QRPaste"
 path = "src/main.rs"
 
+# AppKit must create its window on the main thread, outside libtest's worker pool.
+[[test]]
+name = "mac_focus"
+harness = false
+
 [dependencies]
 image = { version = "=0.25.10", default-features = false, features = ["bmp", "png", "jpeg", "gif", "webp"] }
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Globalization",
     "Win32_Graphics_Dwm", "Win32_System_Registry", "Win32_UI_Accessibility",
